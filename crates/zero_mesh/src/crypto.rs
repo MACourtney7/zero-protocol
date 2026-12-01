@@ -463,35 +463,42 @@ impl WasmCryptoSession {
                 ));
             }
             hex::decode(trimmed).map_err(js_error)?
-        } else if let Ok(arr) = js_sys::Uint8Array::try_from(secret.clone()) {
-            let bytes = arr.to_vec();
-            if bytes.len() != KEY_LEN {
-                return Err(js_error(format!(
-                    "Invalid secret length: expected {KEY_LEN} bytes, got {}",
-                    bytes.len()
-                )));
-            }
-            bytes
-        } else if let Ok(arr) = js_sys::Array::try_from(secret) {
-            let mut bytes = Vec::with_capacity(arr.length() as usize);
-            for item in arr.iter() {
-                if let Some(num) = item.as_f64() {
-                    bytes.push(num as u8);
+        } else {
+            // On native targets `try_from` is infallible, so avoid irrefutable `if let`.
+            let uint8_result = js_sys::Uint8Array::try_from(secret.clone());
+            if let Ok(arr) = uint8_result {
+                let bytes = arr.to_vec();
+                if bytes.len() != KEY_LEN {
+                    return Err(js_error(format!(
+                        "Invalid secret length: expected {KEY_LEN} bytes, got {}",
+                        bytes.len()
+                    )));
+                }
+                bytes
+            } else {
+                let array_result = js_sys::Array::try_from(secret);
+                if let Ok(arr) = array_result {
+                    let mut bytes = Vec::with_capacity(arr.length() as usize);
+                    for item in arr.iter() {
+                        if let Some(num) = item.as_f64() {
+                            bytes.push(num as u8);
+                        } else {
+                            return Err(js_error("Invalid number in secret array"));
+                        }
+                    }
+                    if bytes.len() != KEY_LEN {
+                        return Err(js_error(format!(
+                            "Invalid secret length: expected {KEY_LEN} bytes, got {}",
+                            bytes.len()
+                        )));
+                    }
+                    bytes
                 } else {
-                    return Err(js_error("Invalid number in secret array"));
+                    return Err(js_error(
+                        "Invalid secret parameter: expected Uint8Array or 64-char hex string",
+                    ));
                 }
             }
-            if bytes.len() != KEY_LEN {
-                return Err(js_error(format!(
-                    "Invalid secret length: expected {KEY_LEN} bytes, got {}",
-                    bytes.len()
-                )));
-            }
-            bytes
-        } else {
-            return Err(js_error(
-                "Invalid secret parameter: expected Uint8Array or 64-char hex string",
-            ));
         };
 
         zero_protocol::crypto::hmac_sha256::compute_invite_token(&key_bytes, invite_uuid)
